@@ -1,0 +1,35 @@
+#!/bin/bash
+# Video Transcriber Launcher
+
+APP_DIR="$(dirname "$(dirname "$(dirname "$0")")")"
+cd "$APP_DIR"
+
+# Function to show notification
+notify() {
+    osascript -e "display notification \"$1\" with title \"Video Transcriber\""
+}
+
+# Check if server is already running
+if curl -s http://localhost:8000 > /dev/null 2>&1; then
+    open http://localhost:8000
+    exit 0
+fi
+
+# Start server
+notify "Starting server..."
+
+source "$APP_DIR/venv/bin/activate"
+nohup python "$APP_DIR/app.py" > "$APP_DIR/server.log" 2>&1 &
+
+# Wait for server to start
+for i in {1..30}; do
+    if curl -s http://localhost:8000 > /dev/null 2>&1; then
+        notify "Server started!"
+        open http://localhost:8000
+        exit 0
+    fi
+    sleep 1
+done
+
+notify "Failed to start server. Check server.log"
+exit 1
