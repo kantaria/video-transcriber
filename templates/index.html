@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Video Transcriber</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="bg-gray-900 text-gray-100 min-h-screen">
+    <div class="container mx-auto px-4 py-8 max-w-3xl" x-data="transcriber()">
+        <!-- Header -->
+        <header class="text-center mb-8">
+            <h1 class="text-3xl font-bold text-white mb-2">Video Transcriber</h1>
+            <p class="text-gray-400">Транскрибация видео и аудио с помощью Whisper AI</p>
+        </header>
+
+        <!-- Upload Section -->
+        <div class="bg-gray-800 rounded-lg p-6 mb-6" x-show="!taskId">
+            <!-- Drop Zone -->
+            <div
+                class="border-2 border-dashed border-gray-600 rounded-lg p-8 text-center cursor-pointer transition-colors hover:border-blue-500 hover:bg-gray-750"
+                :class="{'border-blue-500 bg-gray-700': isDragging}"
+                @dragover.prevent="isDragging = true"
+                @dragleave.prevent="isDragging = false"
+                @drop.prevent="handleDrop($event)"
+                @click="$refs.fileInput.click()"
+            >
+                <input
+                    type="file"
+                    x-ref="fileInput"
+                    class="hidden"
+                    accept=".mp4,.mov,.avi,.mkv,.webm,.mp3,.wav,.m4a,.flac,.ogg"
+                    @change="handleFileSelect($event)"
+                >
+
+                <div x-show="!selectedFile">
+                    <svg class="w-16 h-16 mx-auto mb-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
+                    </svg>
+                    <p class="text-lg mb-2">Перетащите видео или аудио сюда</p>
+                    <p class="text-gray-500 text-sm">или нажмите для выбора файла</p>
+                    <p class="text-gray-600 text-xs mt-2">MP4, MOV, MP3, WAV и другие форматы</p>
+                </div>
+
+                <div x-show="selectedFile" class="text-green-400">
+                    <svg class="w-12 h-12 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                    </svg>
+                    <p class="text-lg" x-text="selectedFile?.name"></p>
+                    <p class="text-gray-400 text-sm" x-text="formatFileSize(selectedFile?.size)"></p>
+                </div>
+            </div>
+
+            <!-- Settings -->
+            <div class="grid grid-cols-2 gap-4 mt-6">
+                <!-- Language -->
+                <div>
+                    <label class="block text-sm font-medium text-gray-300 mb-2">Язык</label>
+                    <select x-model="language" class="w-full bg-gray-700 border border-gray-600 rounded-lg px-4 py-2 text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+                        <option value="auto">Авто-определение</option>
+                        <option value="ru">Русский</option>
+                        <option value="en">English</option>
+                        <option value="uk">Українська</option>
+                        <option value="de">Deutsch</option>
+                        <option value="fr">Français</option>
+                        <option value="es">Español</option>
+                    </select>
+                </div>
+
+                <!-- Model Size -->
+                <div>
+                    <label class="block text-sm font-medium text-gray-300 mb-2">Модель</label>
+                    <select x-model="modelSize" class="w-full bg-gray-700 border border-gray-600 rounded-lg px-4 py-2 text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+                        <option value="small">Small (~500 MB, быстрее)</option>
+                        <option value="medium">Medium (~1.5 GB, баланс)</option>
+                        <option value="large">Large (~3 GB, лучшее качество)</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- Submit Button -->
+            <button
+                @click="startTranscription()"
+                :disabled="!selectedFile || isUploading"
+                class="w-full mt-6 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-600 disabled:cursor-not-allowed text-white font-bold py-3 px-6 rounded-lg transition-colors"
+            >
+                <span x-show="!isUploading">Транскрибировать</span>
+                <span x-show="isUploading" class="flex items-center justify-center">
+                    <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-white" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                    Загрузка...
+                </span>
+            </button>
+        </div>
+
+        <!-- Progress Section -->
+        <div class="bg-gray-800 rounded-lg p-6 mb-6" x-show="taskId && status !== 'completed' && status !== 'error'">
+            <h2 class="text-xl font-semibold mb-4">Транскрипция</h2>
+
+            <!-- Progress Bar -->
+            <div class="mb-4">
+                <div class="flex justify-between text-sm text-gray-400 mb-2">
+                    <span x-text="progress"></span>
+                    <span x-show="progressDetail.percent > 0" x-text="progressDetail.percent + '%'"></span>
+                    <span x-show="!progressDetail.percent" x-text="status === 'processing' ? 'Обработка...' : 'Ожидание...'"></span>
+                </div>
+                <div class="w-full bg-gray-700 rounded-full h-3">
+                    <div
+                        class="bg-blue-600 h-3 rounded-full transition-all duration-300"
+                        :class="{'animate-pulse': status === 'processing' && !progressDetail.percent}"
+                        :style="`width: ${progressDetail.percent || (status === 'processing' ? 15 : 5)}%`"
+                    ></div>
+                </div>
+            </div>
+
+            <!-- Time Details - different labels for downloading vs transcribing -->
+            <div x-show="progressDetail.elapsed || progressDetail.stage === 'downloading'" class="grid grid-cols-3 gap-4 mb-4 text-center">
+                <div class="bg-gray-700/50 rounded-lg p-3">
+                    <div class="text-xs text-gray-500 mb-1" x-text="progressDetail.stage === 'downloading' ? 'Скачано' : 'Прошло'"></div>
+                    <div class="text-lg font-mono text-blue-400" x-text="progressDetail.elapsed || '0:00'"></div>
+                </div>
+                <div class="bg-gray-700/50 rounded-lg p-3">
+                    <div class="text-xs text-gray-500 mb-1">Осталось</div>
+                    <div class="text-lg font-mono text-yellow-400" x-text="progressDetail.remaining || '---'"></div>
+                </div>
+                <div class="bg-gray-700/50 rounded-lg p-3">
+                    <div class="text-xs text-gray-500 mb-1" x-text="progressDetail.stage === 'downloading' ? 'Скорость' : 'Длит. аудио'"></div>
+                    <div class="text-lg font-mono text-gray-300" x-text="progressDetail.audio_duration || '---'"></div>
+                </div>
+            </div>
+
+            <p class="text-gray-400 text-sm">
+                Файл: <span x-text="fileName"></span>
+            </p>
+        </div>
+
+        <!-- Error Section -->
+        <div class="bg-red-900/50 border border-red-700 rounded-lg p-6 mb-6" x-show="status === 'error'">
+            <h2 class="text-xl font-semibold text-red-400 mb-2">Ошибка</h2>
+            <p class="text-gray-300" x-text="errorMessage"></p>
+            <button
+                @click="reset()"
+                class="mt-4 bg-gray-700 hover:bg-gray-600 text-white py-2 px-4 rounded-lg transition-colors"
+            >
+                Попробовать снова
+            </button>
+        </div>
+
+        <!-- Results Section -->
+        <div class="bg-gray-800 rounded-lg p-6" x-show="status === 'completed'">
+            <div class="flex justify-between items-center mb-4">
+                <h2 class="text-xl font-semibold">Результат</h2>
+                <button
+                    @click="reset()"
+                    class="text-gray-400 hover:text-white text-sm flex items-center gap-1"
+                >
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path>
+                    </svg>
+                    Новая транскрипция
+                </button>
+            </div>
+
+            <!-- Info Bar -->
+            <div class="flex flex-wrap gap-4 text-sm text-gray-400 mb-4 pb-4 border-b border-gray-700">
+                <span class="flex items-center gap-1">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 016.412 9m6.088 9h7M11 21l5-10 5 10M12.751 5C11.783 10.77 8.07 15.61 3 18.129"></path>
+                    </svg>
+                    Язык: <span class="text-white" x-text="resultLanguage"></span>
+                </span>
+                <span class="flex items-center gap-1">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16"></path>
+                    </svg>
+                    Сегментов: <span class="text-white" x-text="segmentsCount"></span>
+                </span>
+                <span class="flex items-center gap-1">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                    </svg>
+                    Длительность: <span class="text-white" x-text="formatDuration(resultDuration)"></span>
+                </span>
+            </div>
+
+            <!-- Tabs -->
+            <div class="flex gap-1 mb-4 bg-gray-900 p-1 rounded-lg">
+                <button
+                    @click="activeTab = 'text'"
+                    :class="activeTab === 'text' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'"
+                    class="flex-1 py-2 px-4 rounded-md transition-colors text-sm font-medium"
+                >
+                    Полный текст
+                </button>
+                <button
+                    @click="activeTab = 'segments'"
+                    :class="activeTab === 'segments' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'"
+                    class="flex-1 py-2 px-4 rounded-md transition-colors text-sm font-medium"
+                >
+                    Сегменты с таймкодами
+                </button>
+            </div>
+
+            <!-- Tab: Full Text -->
+            <div x-show="activeTab === 'text'" class="mb-6">
+                <div class="flex justify-end mb-2">
+                    <button
+                        @click="copyToClipboard(resultText, 'text')"
+                        class="text-xs text-gray-400 hover:text-white flex items-center gap-1 transition-colors"
+                    >
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path>
+                        </svg>
+                        <span x-text="copiedItem === 'text' ? 'Скопировано!' : 'Копировать всё'"></span>
+                    </button>
+                </div>
+                <div class="bg-gray-900 rounded-lg p-4 max-h-96 overflow-y-auto custom-scrollbar">
+                    <p class="text-gray-300 whitespace-pre-wrap leading-relaxed" x-text="resultText"></p>
+                </div>
+            </div>
+
+            <!-- Tab: Segments Timeline -->
+            <div x-show="activeTab === 'segments'" class="mb-6">
+                <div class="flex justify-end mb-2">
+                    <button
+                        @click="copyAllSegments()"
+                        class="text-xs text-gray-400 hover:text-white flex items-center gap-1 transition-colors"
+                    >
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path>
+                        </svg>
+                        <span x-text="copiedItem === 'all-segments' ? 'Скопировано!' : 'Копировать всё с таймкодами'"></span>
+                    </button>
+                </div>
+                <div class="bg-gray-900 rounded-lg max-h-96 overflow-y-auto custom-scrollbar">
+                    <template x-for="(segment, index) in segments" :key="segment.id">
+                        <div
+                            class="group flex border-b border-gray-800 last:border-0 hover:bg-gray-800/50 transition-colors"
+                            :class="{'bg-gray-800/30': index % 2 === 0}"
+                        >
+                            <!-- Timestamp -->
+                            <button
+                                @click="copyToClipboard(formatTimestamp(segment.start), 'seg-' + index)"
+                                class="flex-shrink-0 w-24 py-3 px-3 text-left font-mono text-sm text-blue-400 hover:text-blue-300 hover:bg-blue-500/10 transition-colors border-r border-gray-800"
+                                :title="'Копировать таймкод'"
+                            >
+                                <span x-show="copiedItem !== 'seg-' + index" x-text="formatTimestamp(segment.start)"></span>
+                                <span x-show="copiedItem === 'seg-' + index" class="text-green-400">Copied!</span>
+                            </button>
+                            <!-- Text -->
+                            <div class="flex-1 py-3 px-4">
+                                <p class="text-gray-300 text-sm leading-relaxed" x-text="segment.text"></p>
+                            </div>
+                            <!-- Copy segment button -->
+                            <button
+                                @click="copySegment(segment, index)"
+                                class="flex-shrink-0 px-3 opacity-0 group-hover:opacity-100 transition-opacity text-gray-500 hover:text-white"
+                                title="Копировать сегмент"
+                            >
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path>
+                                </svg>
+                            </button>
+                        </div>
+                    </template>
+                </div>
+            </div>
+
+            <!-- Download Buttons -->
+            <div class="grid grid-cols-4 gap-3">
+                <a
+                    :href="`/download/${taskId}/txt`"
+                    class="bg-gray-700 hover:bg-gray-600 text-center py-3 px-4 rounded-lg transition-colors"
+                >
+                    <span class="block text-lg font-bold">TXT</span>
+                    <span class="text-xs text-gray-400">Чистый текст</span>
+                </a>
+                <a
+                    :href="`/download/${taskId}/srt`"
+                    class="bg-gray-700 hover:bg-gray-600 text-center py-3 px-4 rounded-lg transition-colors"
+                >
+                    <span class="block text-lg font-bold">SRT</span>
+                    <span class="text-xs text-gray-400">Субтитры</span>
+                </a>
+                <a
+                    :href="`/download/${taskId}/vtt`"
+                    class="bg-gray-700 hover:bg-gray-600 text-center py-3 px-4 rounded-lg transition-colors"
+                >
+                    <span class="block text-lg font-bold">VTT</span>
+                    <span class="text-xs text-gray-400">WebVTT</span>
+                </a>
+                <a
+                    :href="`/download/${taskId}/json`"
+                    class="bg-gray-700 hover:bg-gray-600 text-center py-3 px-4 rounded-lg transition-colors"
+                >
+                    <span class="block text-lg font-bold">JSON</span>
+                    <span class="text-xs text-gray-400">С таймкодами</span>
+                </a>
+            </div>
+        </div>
+
+        <!-- Footer -->
+        <footer class="text-center mt-8 text-gray-500 text-sm">
+            <p>Powered by OpenAI Whisper</p>
+        </footer>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>
